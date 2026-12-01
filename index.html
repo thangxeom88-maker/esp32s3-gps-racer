@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mô Phỏng Giao Diện ESP32-S3 3.5" GPS Speed + Lap Timer + Wi-Fi + Google Maps</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #101827;
+      --panel2: #182338;
+      --border: #263650;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #00e5ff;
+      --green: #00e676;
+      --amber: #ffab00;
+      --red: #ff5252;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 18px; max-width: 980px; margin: 0 auto; user-select: none; }
+    .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px; margin-bottom: 16px; }
+    .header h1 { font-size: 1.15rem; font-weight: 800; color: #fff; }
+    .header p { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 8px 13px; font-size: 0.82rem; font-weight: 700; background: var(--panel2); color: var(--text); transition: 0.15s; }
+    button:hover { border-color: var(--cyan); }
+    button:active { transform: scale(0.97); }
+    button.active { background: var(--cyan); color: #041018; border-color: var(--cyan); }
+    .slider-wrap { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--muted); }
+    input[type="range"] { accent-color: var(--cyan); width: 120px; cursor: pointer; }
+    .stage { display: flex; flex-direction: column; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+    .bezel { position: relative; width: 100%; max-width: 560px; background: #151922; border: 3px solid #334155; border-radius: 16px; padding: 10px; box-shadow: 0 20px 50px rgba(0,0,0,0.65); }
+    .usbc-port { position: absolute; left: -7px; top: 50%; transform: translateY(-50%); width: 7px; height: 38px; background: #94a3b8; border-radius: 4px 0 0 4px; }
+    canvas#lcdCanvas { width: 100%; height: auto; display: block; border-radius: 8px; cursor: pointer; touch-action: manipulation; }
+    .hint { font-size: 0.84rem; color: var(--muted); margin-top: 14px; text-align: center; line-height: 1.5; }
+    .hint strong { color: var(--cyan); }
+    .hidden { display: none !important; }
+
+    /* Web Dashboard Simulation */
+    .web-shell { width: 100%; max-width: 720px; background: #0b101b; border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+    .web-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #1e293b; font-size: 0.84rem; }
+    .pill-ok { padding: 3px 9px; border-radius: 999px; background: #052e1c; color: var(--green); border: 1px solid rgba(0,230,118,0.35); font-size: 0.75rem; font-weight: 700; }
+    .web-grid { display: grid; grid-template-columns: 260px 1fr; gap: 12px; }
+    @media (max-width: 680px) { .web-grid { grid-template-columns: 1fr; } }
+    .web-left { background: #121a2a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+    .web-spd { font-size: 2.8rem; font-weight: 900; color: var(--cyan); line-height: 1; text-align: center; font-variant-numeric: tabular-nums; }
+    .web-map-wrap { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid #1e293b; min-height: 270px; background: #e5e3df; }
+    canvas#webMapCanvas { width: 100%; height: 100%; display: block; }
+    .map-float-btn { position: absolute; top: 8px; right: 8px; background: rgba(15,23,42,0.88); color: #fff; border: 1px solid rgba(255,255,255,0.25); padding: 5px 10px; font-size: 0.76rem; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>🏁 Mô Phỏng ESP32-S3 3.5" Bảng Đen + GPS NEO-6MV2 (5Hz)</h1>
+      <p>Tích hợp Đo tốc độ GPS · Bấm giờ chạy 1 vòng (Bấm tay & Tự động qua vạch GPS) · Chỉnh Wi-Fi cảm ứng · Google Maps</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a href="so_do_noi_day_chuan.html" style="text-decoration:none;padding:9px 14px;border-radius:9px;background:#00e5ff;color:#041018;font-weight:800;font-size:0.84rem">🔌 Sơ Đồ Nối Dây</a>
+      <a href="https://github.com/thangxeom88-maker/esp32s3-gps-racer" target="_blank" style="text-decoration:none;padding:9px 14px;border-radius:9px;background:#182338;color:#f1f5f9;border:1px solid #263650;font-weight:700;font-size:0.84rem">📦 Mã Nguồn GitHub</a>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="btn-group">
+      <button id="viewLcdBtn" class="active" onclick="setView('lcd')">📟 Màn 3.5" ESP32-S3</button>
+      <button id="viewWebBtn" onclick="setView('web')">📱 Web Google Maps Điện Thoại</button>
+      <button onclick="openWifiTab()">📶 Mở Chỉnh Wi-Fi</button>
+      <button onclick="pressBootBtn()">🔘 Bấm Nút Cứng BOOT</button>
+    </div>
+    <div class="btn-group">
+      <button id="autoBtn" onclick="toggleAutoDrive()">⏸ Chạy tự động</button>
+      <div class="slider-wrap">
+        <span>Tốc độ:</span>
+        <input id="spdRange" type="range" min="0" max="150" value="68" />
+      </div>
+    </div>
+  </div>
+
+  <!-- 3.5" Hardware Touchscreen View -->
+  <div id="lcdWrap" class="stage">
+    <div class="bezel">
+      <div class="usbc-port" title="Cổng USB Type-C"></div>
+      <canvas id="lcdCanvas" width="480" height="320"></canvas>
+    </div>
+    <div class="hint">
+      💡 Chạm trực tiếp vào 4 tab <strong>TOC DO · VONG DUA · BAN DO · WIFI / GPS</strong> ở cạnh dưới màn hình.<br/>
+      Ở tab <strong>WIFI / GPS</strong>, chạm vào bất kỳ tên Wi-Fi nào để bung <strong>Bàn phím ảo cảm ứng QWERTY</strong> gõ mật khẩu & kết nối!
+    </div>
+  </div>
+
+  <!-- Phone Web Google Maps Dashboard View -->
+  <div id="webWrap" class="stage hidden">
+    <div class="web-shell">
+      <div class="web-top">
+        <div style="display:flex;align-items:center;gap:8px;font-weight:800;color:var(--cyan)">
+          <span id="webUrlTxt">🏁 http://192.168.1.45</span>
+          <span class="pill-ok">GPS 5Hz</span>
+        </div>
+        <div id="webCoord" style="font-family:monospace;color:var(--muted)">10.77689, 106.70081</div>
+      </div>
+
+      <div class="web-grid">
+        <div class="web-left">
+          <div style="border-bottom:1px solid #1e293b;padding-bottom:8px;text-align:center">
+            <div id="webSpd" class="web-spd">68.4</div>
+            <div style="font-size:0.78rem;color:var(--muted);margin-top:4px">KM/H · MAX <strong id="webMax" style="color:var(--red)">84.2</strong></div>
+          </div>
+
+          <div style="text-align:center">
+            <div id="webMode" style="font-size:0.75rem;color:var(--cyan);font-weight:700">TỰ ĐỘNG VẠCH GPS</div>
+            <div id="webLapClock" style="font-size:1.55rem;font-weight:900;font-family:monospace;margin:3px 0">00:08.42</div>
+            <div id="webBest" style="font-size:0.78rem;color:var(--green);font-family:monospace">BEST: --:--.--</div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <button id="webStartBtn" style="background:var(--cyan);color:#041018;border:none" onclick="uiStartOrLap()">CHỐT VÒNG</button>
+            <button style="background:var(--red);color:#fff;border:none" onclick="uiResetLaps()">XOÁ VÒNG</button>
+          </div>
+
+          <div id="webLapList" style="border-top:1px solid #1e293b;padding-top:8px;font-family:monospace;font-size:0.8rem;color:#cbd5e1">
+            <div style="color:var(--muted);text-align:center">Đang chạy vòng 1...</div>
+          </div>
+        </div>
+
+        <div class="web-map-wrap">
+          <canvas id="webMapCanvas" width="420" height="290"></canvas>
+          <button class="map-float-btn" onclick="mapStyle=(mapStyle==='road'?'sat':'road')">🗺 Đổi Vệ tinh / Đường phố</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const lcd = document.getElementById('lcdCanvas');
+    const ctx = lcd.getContext('2d');
+    const wmap = document.getElementById('webMapCanvas');
+    const wctx = wmap.getContext('2d');
+
+    let viewMode = 'lcd';
+    let currentTab = 0; // 0: TOC DO, 1: VONG DUA, 2: BAN DO, 3: WIFI/GPS
+    let flipped = false;
+    let mapZoom = 16;
+    let mapStyle = 'road';
+
+    let wifiState = 'connected';
+    let connectedSsid = 'iPhone_4G_Hotspot';
+    let savedPass = '12345678';
+    let wifiIp = '192.168.1.45';
+    let apActive = false;
+    let wifiSubDiag = false;
+    let scanInProgress = false;
+    let connectDoneAt = 0;
+    let scanDoneAt = 0;
+
+    let scanList = [
+      { ssid: 'iPhone_4G_Hotspot', rssi: -51, secure: true },
+      { ssid: 'Viettel_5G_Home',   rssi: -63, secure: true },
+      { ssid: 'VNPT_TruongDua',    rssi: -71, secure: true },
+      { ssid: 'Cafe_PitStop_Free', rssi: -78, secure: false },
+      { ssid: 'FPT_Garage_2.4G',   rssi: -84, secure: true }
+    ];
+
+    let kbMode = 0;
+    let kbSsidTmp = '';
+    let kbInput = '';
+    let kbUpper = false;
+    let kbSym = false;
+    let kbShowPass = true;
+
+    let autoDrive = true;
+    let trackPhase = 0.05;
+    let speedKmh = 64.0;
+    let maxSpeedKmh = 72.5;
+    let totalDistM = 185.0;
+    let courseDeg = 90;
+    let satellites = 9;
+    let hdop = 0.9;
+
+    let timerRunning = true;
+    let autoGateMode = true;
+    let gateSet = true;
+    let gateArmed = false;
+    let curLapDistM = 20.0;
+    let lapStartMs = performance.now();
+    let pausedElapsedMs = 0;
+    let lastLapFlashMs = 0;
+    let laps = [];
+    let bestLapIdx = -1;
+
+    function trackPosMeters(t) {
+      const a = t * Math.PI * 2;
+      const rx = 135 * Math.cos(a) + 22 * Math.cos(3 * a);
+      const ry = 76 * Math.sin(a) - 14 * Math.sin(2 * a);
+      const curvature = Math.abs(Math.sin(a));
+      const targetSpd = 42 + 46 * curvature + 6 * Math.cos(4 * a);
+      return { x: rx, y: ry, targetSpd };
+    }
+
+    const gatePos = trackPosMeters(0);
+    let carPos = trackPosMeters(trackPhase);
+    let trail = [];
+
+    function openWifiTab() {
+      setView('lcd');
+      kbMode = 0;
+      currentTab = 3;
+      wifiSubDiag = false;
+    }
+
+    function pressBootBtn() {
+      setView('lcd');
+      kbMode = 0;
+      currentTab = 1;
+      uiStartOrLap();
+    }
+
+    function setView(v) {
+      viewMode = v;
+      document.getElementById('lcdWrap').classList.toggle('hidden', v !== 'lcd');
+      document.getElementById('webWrap').classList.toggle('hidden', v !== 'web');
+      document.getElementById('viewLcdBtn').classList.toggle('active', v === 'lcd');
+      document.getElementById('viewWebBtn').classList.toggle('active', v === 'web');
+    }
+
+    function toggleAutoDrive() {
+      autoDrive = !autoDrive;
+      document.getElementById('autoBtn').textContent = autoDrive ? '⏸ Chạy tự động' : '▶ Chạy tự động';
+    }
+
+    document.getElementById('spdRange').addEventListener('input', (e) => {
+      autoDrive = false;
+      document.getElementById('autoBtn').textContent = '▶ Chạy tự động';
+      speedKmh = parseFloat(e.target.value);
+      if (speedKmh > maxSpeedKmh) maxSpeedKmh = speedKmh;
+    });
+
+    function getCurrentLapMs() {
+      return timerRunning ? pausedElapsedMs + (performance.now() - lapStartMs) : pausedElapsedMs;
+    }
+
+    function fmtLap(ms) {
+      const cs = Math.floor((ms + 5) / 10) % 100;
+      const s = Math.floor((ms + 5) / 1000) % 60;
+      const m = Math.floor((ms + 5) / 60000) % 100;
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(cs).padStart(2, '0');
+    }
+
+    function recordLap() {
+      const elapsed = getCurrentLapMs();
+      if (elapsed < 1200) return;
+      laps.push({ ms: elapsed, dist: Math.max(80, Math.round(curLapDistM)), max: maxSpeedKmh });
+      if (laps.length > 12) laps.shift();
+      bestLapIdx = 0;
+      for (let i = 1; i < laps.length; i++) {
+        if (laps[i].ms < laps[bestLapIdx].ms) bestLapIdx = i;
+      }
+      pausedElapsedMs = 0;
+      lapStartMs = performance.now();
+      curLapDistM = 0;
+      gateArmed = false;
+      lastLapFlashMs = performance.now();
+    }
+
+    function uiStartOrLap() {
+      if (!timerRunning) {
+        timerRunning = true;
+        lapStartMs = performance.now();
+      } else {
+        recordLap();
+      }
+    }
+
+    function uiResetLaps() {
+      timerRunning = false;
+      pausedElapsedMs = 0;
+      curLapDistM = 0;
+      laps = [];
+      bestLapIdx = -1;
+      gateArmed = false;
+    }
+
+    function kbRowChars(row) {
+      if (kbSym) {
+        if (row === 0) return '!@#$%^&*()';
+        if (row === 1) return '-_=+[]{}\\|';
+        if (row === 2) return ";:'\",./?~";
+        return '`<>^+=_';
+      }
+      if (row === 0) return '1234567890';
+      if (row === 1) return kbUpper ? 'QWERTYUIOP' : 'qwertyuiop';
+      if (row === 2) return kbUpper ? 'ASDFGHJKL'  : 'asdfghjkl';
+      return kbUpper ? 'ZXCVBNM' : 'zxcvbnm';
+    }
+
+    function startSimScan() {
+      scanInProgress = true;
+      scanDoneAt = performance.now() + 900;
+    }
+
+    function startSimConnect(ssid, pass) {
+      connectedSsid = ssid;
+      savedPass = pass;
+      wifiState = 'connecting';
+      connectDoneAt = performance.now() + 1100;
+      if (!scanList.some(n => n.ssid === ssid)) {
+        scanList.unshift({ ssid, rssi: -55, secure: pass.length > 0 });
+        if (scanList.length > 5) scanList.pop();
+      }
+    }
+
+    function submitKeyboardModal() {
+      if (kbMode === 2) {
+        const s = kbInput.trim();
+        if (s.length > 0) {
+          kbSsidTmp = s;
+          kbInput = '';
+          kbMode = 1;
+          kbSym = false;
+        }
+      } else if (kbMode === 1) {
+        const s = kbSsidTmp;
+        const p = kbInput;
+        kbMode = 0;
+        startSimConnect(s, p);
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (kbMode === 0) return;
+      if (e.key === 'Escape') { kbMode = 0; e.preventDefault(); }
+      else if (e.key === 'Backspace') { kbInput = kbInput.slice(0, -1); e.preventDefault(); }
+      else if (e.key === 'Enter') { submitKeyboardModal(); e.preventDefault(); }
+      else if (e.key.length === 1 && kbInput.length < 63) { kbInput += e.key; e.preventDefault(); }
+    });
+
+    lcd.addEventListener('pointerdown', (e) => {
+      const r = lcd.getBoundingClientRect();
+      let x = (e.clientX - r.left) * (480 / r.width);
+      let y = (e.clientY - r.top) * (320 / r.height);
+      if (flipped) { x = 480 - x; y = 320 - y; }
+
+      if (kbMode !== 0) {
+        if (y >= 4 && y <= 48) {
+          if (x <= 66) kbMode = 0;
+          else if (x >= 384) submitKeyboardModal();
+          return;
+        }
+        if (y >= 52 && y < 98) {
+          const idx = Math.floor((x - 5) / 47);
+          if (idx >= 0 && idx < 10 && kbInput.length < 63) kbInput += kbRowChars(0)[idx];
+          return;
+        }
+        if (y >= 100 && y < 146) {
+          const idx = Math.floor((x - 5) / 47);
+          if (idx >= 0 && idx < 10 && kbInput.length < 63) kbInput += kbRowChars(1)[idx];
+          return;
+        }
+        if (y >= 148 && y < 194) {
+          const idx = Math.floor((x - 28) / 47);
+          if (x >= 28 && idx >= 0 && idx < 9 && kbInput.length < 63) kbInput += kbRowChars(2)[idx];
+          return;
+        }
+        if (y >= 196 && y < 242) {
+          if (x < 71) kbUpper = !kbUpper;
+          else if (x >= 402) kbInput = kbInput.slice(0, -1);
+          else {
+            const idx = Math.floor((x - 73) / 47);
+            if (idx >= 0 && idx < 7 && kbInput.length < 63) kbInput += kbRowChars(3)[idx];
+          }
+          return;
+        }
+        if (y >= 244) {
+          if (x < 83) kbSym = !kbSym;
+          else if (x < 169) kbShowPass = !kbShowPass;
+          else if (x < 319) { if (kbInput.length < 63) kbInput += ' '; }
+          else if (x < 391) kbInput = '';
+          else submitKeyboardModal();
+        }
+        return;
+      }
+
+      if (x >= 420 && y <= 32) { flipped = !flipped; return; }
+      if (y >= 276) {
+        currentTab = Math.max(0, Math.min(3, Math.floor(x / 120)));
+        return;
+      }
+
+      if (currentTab === 0) {
+        if (x >= 312 && x <= 470 && y >= 38 && y <= 110) {
+          maxSpeedKmh = speedKmh; totalDistM = 0; trail = [];
+        }
+      } else if (currentTab === 1) {
+        if (x >= 14 && x <= 288 && y >= 42 && y <= 72) autoGateMode = !autoGateMode;
+        else if (x >= 10 && x <= 146 && y >= 206 && y <= 270) uiStartOrLap();
+        else if (x >= 152 && x <= 220 && y >= 206 && y <= 270) {
+          if (timerRunning) { pausedElapsedMs += performance.now() - lapStartMs; timerRunning = false; }
+          else { gatePos.x = carPos.x; gatePos.y = carPos.y; gateSet = true; gateArmed = false; autoGateMode = true; }
+        } else if (x >= 224 && x <= 292 && y >= 206 && y <= 270) uiResetLaps();
+      } else if (currentTab === 2) {
+        if (x >= 422 && x <= 476 && y >= 38 && y <= 88) mapZoom = Math.min(18, mapZoom + 1);
+        else if (x >= 422 && x <= 476 && y >= 92 && y <= 142) mapZoom = Math.max(14, mapZoom - 1);
+        else if (x >= 408 && x <= 476 && y >= 224 && y <= 272) trail = [];
+      } else if (currentTab === 3) {
+        if (y >= 32 && y <= 63) {
+          if (x >= 10 && x <= 160) wifiSubDiag = false;
+          else if (x >= 164 && x <= 308) wifiSubDiag = true;
+          else if (x >= 310 && x <= 390) { wifiSubDiag = false; startSimScan(); }
+          else if (x >= 392 && x <= 474) {
+            kbSsidTmp = ''; kbInput = ''; kbUpper = false; kbSym = false; kbMode = 2;
+          }
+          return;
+        }
+        if (!wifiSubDiag) {
+          if (x >= 16 && x <= 190 && y >= 174 && y <= 216) apActive = !apActive;
+          else if (x >= 16 && x <= 190 && y >= 220 && y <= 262) {
+            wifiState = 'disconnected'; connectedSsid = ''; apActive = true;
+          } else if (x >= 210 && x <= 466 && y >= 90 && y <= 268 && !scanInProgress) {
+            const row = Math.floor((y - 92) / 35);
+            if (row >= 0 && row < scanList.length) {
+              const item = scanList[row];
+              if (!item.secure) startSimConnect(item.ssid, '');
+              else {
+                kbSsidTmp = item.ssid;
+                kbInput = item.ssid === connectedSsid ? savedPass : '';
+                kbUpper = false; kbSym = false; kbShowPass = true; kbMode = 1;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    const SEG_MAP = {
+      '0': 0x3F, '1': 0x06, '2': 0x5B, '3': 0x4F, '4': 0x66,
+      '5': 0x6D, '6': 0x7D, '7': 0x07, '8': 0x7F, '9': 0x6F, '-': 0x40
+    };
+
+    function draw7SegDigit(c, x, y, w, h, t, ch, onCol, offCol) {
+      const mask = SEG_MAP[ch] || 0;
+      const halfH = h / 2;
+      const pad = Math.max(1, t * 0.25);
+      function hSeg(sx, sy, sw, on) {
+        c.fillStyle = on ? onCol : offCol;
+        c.beginPath();
+        c.moveTo(sx, sy + t / 2); c.lineTo(sx + t / 2, sy); c.lineTo(sx + sw - t / 2, sy);
+        c.lineTo(sx + sw, sy + t / 2); c.lineTo(sx + sw - t / 2, sy + t); c.lineTo(sx + t / 2, sy + t);
+        c.closePath(); c.fill();
+      }
+      function vSeg(sx, sy, sh, on) {
+        c.fillStyle = on ? onCol : offCol;
+        c.beginPath();
+        c.moveTo(sx + t / 2, sy); c.lineTo(sx + t, sy + t / 2); c.lineTo(sx + t, sy + sh - t / 2);
+        c.lineTo(sx + t / 2, sy + sh); c.lineTo(sx, sy + sh - t / 2); c.lineTo(sx, sy + t / 2);
+        c.closePath(); c.fill();
+      }
+      hSeg(x + t * 0.35 + pad, y, w - t * 0.7 - 2 * pad, (mask & 0x01) !== 0);
+      hSeg(x + t * 0.35 + pad, y + halfH - t / 2, w - t * 0.7 - 2 * pad, (mask & 0x40) !== 0);
+      hSeg(x + t * 0.35 + pad, y + h - t, w - t * 0.7 - 2 * pad, (mask & 0x08) !== 0);
+      vSeg(x, y + t * 0.35 + pad, halfH - t * 0.5 - 2 * pad, (mask & 0x20) !== 0);
+      vSeg(x + w - t, y + t * 0.35 + pad, halfH - t * 0.5 - 2 * pad, (mask & 0x02) !== 0);
+      vSeg(x, y + halfH + pad, halfH - t * 0.5 - 2 * pad, (mask & 0x10) !== 0);
+      vSeg(x + w - t, y + halfH + pad, halfH - t * 0.5 - 2 * pad, (mask & 0x04) !== 0);
+    }
+
+    function measure7Seg(str, dw, t, sp) {
+      let w = 0;
+      for (const ch of str) w += (ch === ':' || ch === '.') ? (t + sp * 1.6) : (dw + sp);
+      return w > 0 ? w - sp : 0;
+    }
+
+    function draw7SegString(c, x, y, str, dw, dh, t, sp, onCol, offCol) {
+      let cx = x;
+      for (const ch of str) {
+        if (ch === ':') {
+          c.fillStyle = onCol; c.beginPath();
+          c.arc(cx + t / 2, y + dh * 0.34, t * 0.52, 0, Math.PI * 2);
+          c.arc(cx + t / 2, y + dh * 0.68, t * 0.52, 0, Math.PI * 2);
+          c.fill(); cx += t + sp * 1.6;
+        } else if (ch === '.') {
+          c.fillStyle = onCol; c.beginPath();
+          c.arc(cx + t / 2, y + dh - t * 0.5, t * 0.55, 0, Math.PI * 2);
+          c.fill(); cx += t + sp * 1.6;
+        } else {
+          draw7SegDigit(c, cx, y, dw, dh, t, ch, onCol, offCol);
+          cx += dw + sp;
+        }
+      }
+    }
+
+    function rrect(c, x, y, w, h, r, fill, stroke) {
+      c.beginPath(); c.roundRect(x, y, w, h, r);
+      if (fill) { c.fillStyle = fill; c.fill(); }
+      if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1.2; c.stroke(); }
+    }
+
+    function drawBtn(c, x, y, w, h, label, bg, fg, fontPx = 11) {
+      rrect(c, x, y, w, h, 6, bg, '#263854');
+      c.fillStyle = fg;
+      c.font = `bold ${fontPx}px monospace`;
+      c.textAlign = 'center';
+      c.fillText(label, x + w / 2, y + h / 2 + fontPx * 0.35);
+      c.textAlign = 'left';
+    }
+
+    function drawWifiBars(c, x, y, rssi, col) {
+      const bars = rssi >= -60 ? 4 : (rssi >= -70 ? 3 : (rssi >= -82 ? 2 : 1));
+      for (let b = 0; b < 4; b++) {
+        const bh = 4 + b * 3;
+        c.fillStyle = b < bars ? col : '#223047';
+        c.fillRect(x + b * 4, y + (13 - bh), 3, bh);
+      }
+    }
+
+    function drawStreetMapViewport(c, vx, vy, vw, vh, scalePxPerM, style, online) {
+      c.save();
+      c.beginPath(); c.rect(vx, vy, vw, vh); c.clip();
+      const cx = vx + vw / 2, cy = vy + vh / 2;
+
+      if (!online) {
+        c.fillStyle = '#090e17';
+        c.fillRect(vx, vy, vw, vh);
+        c.strokeStyle = '#152236'; c.lineWidth = 1;
+        for (let gx = cx % 40; gx < vw; gx += 40) { c.beginPath(); c.moveTo(gx, vy); c.lineTo(gx, vy + vh); c.stroke(); }
+        for (let gy = vy + ((cy - vy) % 40); gy < vy + vh; gy += 40) { c.beginPath(); c.moveTo(0, gy); c.lineTo(vw, gy); c.stroke(); }
+        c.strokeStyle = '#1e324d';
+        c.beginPath(); c.arc(cx, cy, 55, 0, Math.PI * 2); c.stroke();
+        c.beginPath(); c.arc(cx, cy, 110, 0, Math.PI * 2); c.stroke();
+      } else {
+        c.fillStyle = style === 'sat' ? '#14261c' : '#ebe9e4';
+        c.fillRect(vx, vy, vw, vh);
+        const ox = -carPos.x * scalePxPerM, oy = -carPos.y * scalePxPerM;
+
+        c.fillStyle = style === 'sat' ? '#1b3b26' : '#c8e6c9';
+        c.beginPath(); c.ellipse(cx + ox, cy + oy, 95 * scalePxPerM, 48 * scalePxPerM, 0, 0, Math.PI * 2); c.fill();
+
+        c.strokeStyle = style === 'sat' ? '#0d3b66' : '#90caf9';
+        c.lineWidth = 22 * scalePxPerM;
+        c.beginPath();
+        c.moveTo(cx + ox - 260 * scalePxPerM, cy + oy + 145 * scalePxPerM);
+        c.quadraticCurveTo(cx + ox, cy + oy + 115 * scalePxPerM, cx + ox + 280 * scalePxPerM, cy + oy + 155 * scalePxPerM);
+        c.stroke();
+
+        c.strokeStyle = style === 'sat' ? 'rgba(255,255,255,0.22)' : '#ffffff';
+        c.lineWidth = Math.max(4, 9 * scalePxPerM);
+        for (let gx = -320; gx <= 320; gx += 80) { c.beginPath(); c.moveTo(cx + ox + gx * scalePxPerM, vy - 20); c.lineTo(cx + ox + gx * scalePxPerM, vy + vh + 20); c.stroke(); }
+        for (let gy = -240; gy <= 240; gy += 75) { c.beginPath(); c.moveTo(vx - 20, cy + oy + gy * scalePxPerM); c.lineTo(vx + vw + 20, cy + oy + gy * scalePxPerM); c.stroke(); }
+
+        c.strokeStyle = '#fde047';
+        c.lineWidth = Math.max(5, 11 * scalePxPerM);
+        c.beginPath(); c.moveTo(cx + ox - 300 * scalePxPerM, cy + oy - 115 * scalePxPerM); c.lineTo(cx + ox + 300 * scalePxPerM, cy + oy - 95 * scalePxPerM); c.stroke();
+
+        c.fillStyle = style === 'sat' ? '#e2e8f0' : '#475569';
+        c.font = 'bold 10px sans-serif';
+        c.fillText('Đ. Nguyễn Huệ', cx + ox - 45 * scalePxPerM, cy + oy - 3 * scalePxPerM);
+        c.fillText('Đ. Lê Lợi', cx + ox - 110 * scalePxPerM, cy + oy - 106 * scalePxPerM);
+      }
+
+      if (trail.length > 1) {
+        c.strokeStyle = !online ? '#00e5ff' : (style === 'sat' ? '#00e5ff' : '#e6145a');
+        c.lineWidth = 3.5; c.lineJoin = 'round';
+        c.beginPath();
+        for (let i = 0; i < trail.length; i++) {
+          const sx = cx + (trail[i].x - carPos.x) * scalePxPerM;
+          const sy = cy + (trail[i].y - carPos.y) * scalePxPerM;
+          if (i === 0) c.moveTo(sx, sy); else c.lineTo(sx, sy);
+        }
+        c.stroke();
+      }
+
+      if (gateSet) {
+        const gx = cx + (gatePos.x - carPos.x) * scalePxPerM;
+        const gy = cy + (gatePos.y - carPos.y) * scalePxPerM;
+        c.fillStyle = 'rgba(0, 230, 118, 0.22)';
+        c.strokeStyle = '#00e676'; c.lineWidth = 2;
+        c.beginPath(); c.arc(gx, gy, Math.max(10, 18 * scalePxPerM), 0, Math.PI * 2); c.fill(); c.stroke();
+        c.fillStyle = online && style === 'road' ? '#041018' : '#00e676';
+        c.font = 'bold 10px monospace';
+        c.fillText('DICH', gx + 10, gy + 4);
+      }
+
+      const rad = (courseDeg - 90) * Math.PI / 180;
+      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(cx, cy, 12, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#2979ff'; c.beginPath(); c.arc(cx, cy, 9.5, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.moveTo(cx + Math.cos(rad) * 8, cy + Math.sin(rad) * 8);
+      c.lineTo(cx + Math.cos(rad + 2.5) * 6.5, cy + Math.sin(rad + 2.5) * 6.5);
+      c.lineTo(cx + Math.cos(rad - 2.5) * 6.5, cy + Math.sin(rad - 2.5) * 6.5);
+      c.closePath(); c.fill();
+      c.restore();
+    }
+
+    function renderKeyboardModal() {
+      ctx.fillStyle = '#080c14';
+      ctx.fillRect(0, 0, 480, 320);
+      drawBtn(ctx, 6, 6, 58, 40, 'HUY', '#ff5252', '#ffffff', 11);
+
+      rrect(ctx, 68, 6, 314, 40, 7, '#040810', '#00e5ff');
+      ctx.fillStyle = '#8b9bb4'; ctx.font = 'bold 10px monospace';
+      const title = kbMode === 2 ? 'NHAP TEN MANG WIFI (SSID):' : `MAT KHAU WIFI: ${kbSsidTmp.slice(0, 22)}`;
+      ctx.fillText(title, 76, 19);
+
+      let shown = (kbMode === 1 && !kbShowPass && kbInput.length > 0)
+        ? '*'.repeat(Math.max(0, kbInput.length - 1)) + kbInput.slice(-1)
+        : kbInput;
+      if (shown.length > 22) shown = shown.slice(-22);
+      if (Math.floor(performance.now() / 400) % 2 === 0) shown += '_';
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 15px monospace';
+      ctx.fillText(shown, 76, 38);
+
+      drawBtn(ctx, 386, 6, 88, 40, kbMode === 2 ? 'TIEP ->' : 'KET NOI', '#00e676', '#041018', 11.5);
+
+      const r0 = kbRowChars(0);
+      for (let i = 0; i < 10; i++) drawBtn(ctx, 5 + i * 47, 52, 45, 44, r0[i], '#182438', '#00e5ff', 15);
+      const r1 = kbRowChars(1);
+      for (let i = 0; i < 10; i++) drawBtn(ctx, 5 + i * 47, 100, 45, 44, r1[i], '#101a28', '#ffffff', 15);
+      const r2 = kbRowChars(2);
+      for (let i = 0; i < 9; i++) drawBtn(ctx, 28 + i * 47, 148, 45, 44, r2[i], '#101a28', '#ffffff', 15);
+
+      drawBtn(ctx, 5, 196, 64, 44, kbUpper ? 'HOA*' : 'a/A', kbUpper ? '#00e5ff' : '#182438', kbUpper ? '#041018' : '#e2e8f0', 11);
+      const r3 = kbRowChars(3);
+      for (let i = 0; i < 7; i++) drawBtn(ctx, 73 + i * 47, 196, 45, 44, r3[i], '#101a28', '#ffffff', 15);
+      drawBtn(ctx, 404, 196, 71, 44, '<- XOA', '#ffab00', '#041018', 11);
+
+      drawBtn(ctx, 5,   246, 76, 62, kbSym ? 'ABC' : '#+=', kbSym ? '#00e5ff' : '#182438', kbSym ? '#041018' : '#e2e8f0', 11);
+      drawBtn(ctx, 85,  246, 82, 62, kbShowPass ? 'AN MK' : 'HIEN MK', '#182438', '#e2e8f0', 10.5);
+      drawBtn(ctx, 171, 246, 146, 62, 'DAU CACH', '#101a28', '#ffffff', 11);
+      drawBtn(ctx, 321, 246, 68, 62, 'XOA HET', '#182438', '#ff5252', 10.5);
+      drawBtn(ctx, 393, 246, 82, 62, kbMode === 2 ? 'TIEP ->' : 'LUU WIFI', '#00e676', '#041018', 11);
+    }
+
+    function renderLcd() {
+      ctx.save();
+      if (flipped) { ctx.translate(480, 320); ctx.rotate(Math.PI); }
+
+      if (kbMode !== 0) {
+        renderKeyboardModal();
+        ctx.restore();
+        return;
+      }
+
+      ctx.fillStyle = '#080c14';
+      ctx.fillRect(0, 0, 480, 320);
+
+      ctx.fillStyle = '#0d1522';
+      ctx.fillRect(0, 0, 480, 30);
+      ctx.strokeStyle = '#24344d';
+      ctx.beginPath(); ctx.moveTo(0, 30); ctx.lineTo(480, 30); ctx.stroke();
+
+      ctx.fillStyle = '#00e676';
+      ctx.beginPath(); ctx.arc(13, 15, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(`GPS:${satellites} SAT 5Hz`, 22, 19);
+
+      ctx.textAlign = 'center';
+      if (wifiState === 'connected') {
+        ctx.fillStyle = '#00e5ff'; ctx.fillText(`WEB: ${wifiIp}`, 248, 19);
+      } else if (wifiState === 'connecting') {
+        ctx.fillStyle = '#ffab00'; ctx.fillText('WIFI: DANG KET NOI...', 248, 19);
+      } else {
+        ctx.fillStyle = '#ffab00'; ctx.fillText('AP: 192.168.4.1', 248, 19);
+      }
+
+      const nowDate = new Date();
+      const clockStr = String(nowDate.getHours()).padStart(2, '0') + ':' + String(nowDate.getMinutes()).padStart(2, '0');
+      ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'right';
+      ctx.fillText(clockStr, 416, 19);
+
+      rrect(ctx, 424, 4, 50, 22, 5, '#192538', '#2d405e');
+      ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center';
+      ctx.fillText('XOAY', 449, 19);
+      ctx.textAlign = 'left';
+
+      if (currentTab === 0) {
+        rrect(ctx, 10, 38, 294, 232, 12, '#101a28', '#24344d');
+        const cx = 157, cy = 166;
+        const maxScale = (maxSpeedKmh > 120 || speedKmh > 115) ? 200 : 120;
+        ctx.lineWidth = 14; ctx.lineCap = 'round';
+        ctx.strokeStyle = '#19263b';
+        ctx.beginPath(); ctx.arc(cx, cy, 94, Math.PI * 0.75, Math.PI * 2.25); ctx.stroke();
+
+        const ratio = Math.min(1, speedKmh / maxScale);
+        if (ratio > 0.005) {
+          ctx.strokeStyle = ratio < 0.65 ? '#00e5ff' : (ratio < 0.85 ? '#00e676' : '#ff5252');
+          ctx.beginPath(); ctx.arc(cx, cy, 94, Math.PI * 0.75, Math.PI * 0.75 + ratio * Math.PI * 1.5); ctx.stroke();
+        }
+        ctx.lineCap = 'butt';
+
+        const spdStr = String(Math.round(speedKmh));
+        const w7 = measure7Seg(spdStr, 38, 7, 7);
+        draw7SegString(ctx, cx - w7 / 2, cy - 34, spdStr, 38, 68, 7, 7, '#ffffff', '#152236');
+
+        ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(`.${Math.round(speedKmh * 10) % 10} KM/H`, cx, cy + 52);
+        ctx.fillStyle = timerRunning ? '#00e676' : '#94a3b8'; ctx.font = 'bold 11px monospace';
+        ctx.fillText(`V${laps.length + 1}: ${fmtLap(getCurrentLapMs())}`, cx, 254);
+        ctx.textAlign = 'left';
+
+        rrect(ctx, 312, 38, 158, 72, 10, '#101a28', '#24344d');
+        ctx.fillStyle = '#8b9bb4'; ctx.font = 'bold 10px monospace'; ctx.fillText('TOC DO MAX', 322, 53);
+        ctx.fillStyle = '#ffab00'; ctx.fillText('[XOA]', 430, 53);
+        ctx.fillStyle = '#ff5252'; ctx.font = 'bold 26px monospace'; ctx.fillText(maxSpeedKmh.toFixed(1), 322, 86);
+
+        rrect(ctx, 312, 118, 158, 72, 10, '#101a28', '#24344d');
+        ctx.fillStyle = '#8b9bb4'; ctx.font = 'bold 10px monospace'; ctx.fillText('QUANG DUONG', 322, 133);
+        ctx.fillStyle = '#00e676'; ctx.font = 'bold 25px monospace';
+        ctx.fillText(totalDistM >= 1000 ? (totalDistM / 1000).toFixed(2) + 'km' : Math.round(totalDistM) + 'm', 322, 168);
+
+        rrect(ctx, 312, 198, 158, 72, 10, '#101a28', '#24344d');
+        ctx.fillStyle = '#8b9bb4'; ctx.font = 'bold 10px monospace'; ctx.fillText('HUONG & DO CAO', 322, 213);
+        const dirs = ['BAC', 'D.BAC', 'DONG', 'D.NAM', 'NAM', 'T.NAM', 'TAY', 'T.BAC'];
+        const dirTxt = dirs[Math.round(((courseDeg % 360) + 360) % 360 / 45) % 8];
+        ctx.fillStyle = '#f1f5f9'; ctx.font = 'bold 18px monospace'; ctx.fillText(`${dirTxt} 18m`, 322, 242);
+      } else if (currentTab === 1) {
+        const flash = lastLapFlashMs > 0 && (performance.now() - lastLapFlashMs < 2000);
+        rrect(ctx, 10, 38, 282, 162, 10, flash ? '#063322' : '#101a28', flash ? '#00e676' : '#24344d');
+        rrect(ctx, 18, 45, 266, 24, 6, autoGateMode ? '#0b3242' : '#192538', autoGateMode ? '#00e5ff' : '#2d405e');
+        ctx.fillStyle = autoGateMode ? '#00e5ff' : '#e2e8f0'; ctx.font = 'bold 10.5px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(autoGateMode ? 'CHE DO: TU DONG QUA VACH GPS [DOI]' : 'CHE DO: BAM TAY THU CONG [DOI]', 151, 61);
+
+        const showMs = flash && laps.length > 0 ? laps[laps.length - 1].ms : getCurrentLapMs();
+        const lapStr = fmtLap(showMs);
+        const w7 = measure7Seg(lapStr, 24, 5, 5);
+        draw7SegString(ctx, 151 - w7 / 2, 84, lapStr, 24, 48, 5, 5,
+          flash ? '#00e676' : (timerRunning ? '#ffffff' : '#ffab00'), '#152236');
+
+        ctx.font = 'bold 11px monospace';
+        if (flash && laps.length > 0) {
+          ctx.fillStyle = '#00e676'; ctx.fillText(`DA CHOT VONG ${laps.length}! (${laps[laps.length - 1].dist} m)`, 151, 152);
+        } else {
+          ctx.fillStyle = '#00e5ff'; ctx.fillText(`VONG ${laps.length + 1} | ${Math.round(curLapDistM)} m | ${speedKmh.toFixed(1)} km/h`, 151, 152);
+        }
+        ctx.fillStyle = gateArmed ? '#00e676' : '#94a3b8'; ctx.font = '10px monospace';
+        ctx.fillText(autoGateMode ? (gateArmed ? 'Da roi vach -> Qua vach DICH se TU CHOT!' : 'Dang roi xa vach dich >32m...') : 'Bam VONG MOI hoac nut BOOT de chot!', 151, 174);
+        ctx.textAlign = 'left';
+
+        drawBtn(ctx, 10, 206, 136, 62, timerRunning ? 'VONG MOI' : 'BAT DAU', timerRunning ? '#00e5ff' : '#00e676', '#041018', 16);
+        drawBtn(ctx, 152, 206, 68, 62, timerRunning ? 'DUNG' : 'VACH GPS', timerRunning ? '#ffab00' : '#2979ff', timerRunning ? '#041018' : '#ffffff', 11);
+        drawBtn(ctx, 224, 206, 68, 62, 'XOA', '#ff5252', '#ffffff', 12);
+
+        rrect(ctx, 300, 38, 170, 230, 10, '#101a28', '#24344d');
+        ctx.fillStyle = '#8b9bb4'; ctx.font = 'bold 10px monospace'; ctx.fillText('KET QUA TUNG VONG', 310, 54);
+        rrect(ctx, 308, 62, 154, 22, 5, '#062c1e', null);
+        ctx.fillStyle = bestLapIdx >= 0 ? '#00e676' : '#8b9bb4'; ctx.textAlign = 'center';
+        ctx.fillText(bestLapIdx >= 0 && laps[bestLapIdx] ? `BEST V${bestLapIdx + 1}: ${fmtLap(laps[bestLapIdx].ms)}` : 'BEST: --:--.--', 385, 77);
+        ctx.textAlign = 'left';
+
+        const start = Math.max(0, laps.length - 6);
+        let ry = 104;
+        for (let i = laps.length - 1; i >= start; i--) {
+          const best = i === bestLapIdx;
+          if (best) rrect(ctx, 306, ry - 13, 158, 21, 4, '#073624', null);
+          ctx.fillStyle = best ? '#00e676' : '#e2e8f0'; ctx.font = 'bold 11px monospace';
+          ctx.fillText(`V${i + 1}${best ? '*' : ''}`, 312, ry);
+          ctx.fillText(fmtLap(laps[i].ms), 345, ry);
+          ctx.fillStyle = '#8b9bb4'; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+          ctx.fillText(`${laps[i].dist}m`, 458, ry); ctx.textAlign = 'left';
+          ry += 26;
+        }
+      } else if (currentTab === 2) {
+        const zoomScale = Math.pow(1.35, mapZoom - 16) * 0.95;
+        const isOnline = wifiState === 'connected';
+        drawStreetMapViewport(ctx, 0, 31, 480, 246, zoomScale, 'road', isOnline);
+
+        rrect(ctx, 8, 38, 154, 52, 8, 'rgba(8,12,20,0.9)', '#00e5ff');
+        ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 17px monospace'; ctx.fillText(`${speedKmh.toFixed(1)} km/h`, 16, 58);
+        ctx.fillStyle = '#00e676'; ctx.font = 'bold 11px monospace'; ctx.fillText(`V${laps.length + 1}: ${fmtLap(getCurrentLapMs())}`, 16, 78);
+
+        rrect(ctx, 8, 248, 258, 22, 5, 'rgba(8,12,20,0.9)', null);
+        ctx.fillStyle = isOnline ? '#00e676' : '#ffab00'; ctx.font = 'bold 10px monospace';
+        ctx.fillText(isOnline ? `GOOGLE MAP LIVE (${connectedSsid.slice(0,12)}) | Z${mapZoom}` : 'RADAR OFFLINE (Vao WIFI/GPS de ket noi)', 14, 263);
+
+        drawBtn(ctx, 428, 42, 44, 42, '+', '#101a28', '#ffffff', 18);
+        drawBtn(ctx, 428, 92, 44, 42, '-', '#101a28', '#ffffff', 18);
+        drawBtn(ctx, 410, 228, 62, 40, 'XOA VET', '#101a28', '#ffab00', 10);
+      } else {
+        drawBtn(ctx, 10,  35, 148, 26, 'CHON MANG WIFI', !wifiSubDiag ? '#00e5ff' : '#101a28', !wifiSubDiag ? '#041018' : '#e2e8f0', 10.5);
+        drawBtn(ctx, 164, 35, 142, 26, 'CHAN DOAN GPS',  wifiSubDiag ? '#00e5ff' : '#101a28',  wifiSubDiag ? '#041018' : '#e2e8f0', 10.5);
+        drawBtn(ctx, 312, 35, 76,  26, scanInProgress ? 'DANG...' : 'QUET LAI', '#182438', '#00e676', 10);
+        drawBtn(ctx, 394, 35, 76,  26, 'NHAP TEN', '#182438', '#ffab00', 10);
+
+        if (!wifiSubDiag) {
+          rrect(ctx, 10, 66, 186, 204, 10, '#101a28', '#24344d');
+          ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 10.5px monospace';
+          ctx.fillText('TRANG THAI KET NOI', 18, 82);
+
+          if (wifiState === 'connected') {
+            ctx.fillStyle = '#00e676'; ctx.fillText('DA KET NOI WIFI!', 18, 100);
+            ctx.fillStyle = '#e2e8f0'; ctx.font = '10px monospace';
+            ctx.fillText(`SSID: ${connectedSsid.slice(0, 18)}`, 18, 116);
+            rrect(ctx, 16, 125, 174, 42, 6, '#080c14', '#00e676');
+            ctx.fillStyle = '#8b9bb4'; ctx.textAlign = 'center';
+            ctx.fillText('LINK GOOGLE MAPS WEB:', 103, 139);
+            ctx.fillStyle = '#00e676'; ctx.font = 'bold 11px monospace';
+            ctx.fillText(`http://${wifiIp}`, 103, 156);
+            ctx.textAlign = 'left';
+          } else if (wifiState === 'connecting') {
+            ctx.fillStyle = '#00e5ff'; ctx.fillText('DANG KET NOI WIFI...', 18, 102);
+            ctx.fillStyle = '#e2e8f0'; ctx.fillText(`Mang: ${connectedSsid.slice(0, 18)}`, 18, 120);
+            ctx.fillStyle = '#8b9bb4'; ctx.fillText('Dang xin dia chi IP...', 18, 142);
+          } else {
+            ctx.fillStyle = '#ffab00'; ctx.fillText('CHUA VAO WIFI!', 18, 102);
+            ctx.fillStyle = '#e2e8f0'; ctx.font = '10px monospace';
+            ctx.fillText('-> Cham ten WiFi o cot', 18, 120);
+            ctx.fillText('   ben phai de go MK', 18, 136);
+            ctx.fillStyle = '#00e676';
+            ctx.fillText('   ngay tren man hinh!', 18, 152);
+          }
+
+          drawBtn(ctx, 18, 176, 170, 38, apActive ? 'AP ON: 192.168.4.1' : 'BAT PHAT AP WIFI', apActive ? '#0a3a4a' : '#182438', '#00e5ff', 10.5);
+          drawBtn(ctx, 18, 222, 170, 38, 'QUEN / NGAT WIFI', '#182438', '#ff5252', 10.5);
+
+          rrect(ctx, 204, 66, 266, 204, 10, '#101a28', '#24344d');
+          ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 10.5px monospace';
+          ctx.fillText('CHAM CHON WIFI DE NHAP MK:', 214, 82);
+
+          if (scanInProgress) {
+            ctx.fillStyle = '#00e5ff'; ctx.textAlign = 'center';
+            ctx.fillText('DANG QUET CAC MANG WIFI...', 337, 158);
+            ctx.fillStyle = '#8b9bb4';
+            ctx.fillText('(Cho khoang 1 giay)', 337, 176);
+            ctx.textAlign = 'left';
+          } else {
+            for (let i = 0; i < scanList.length; i++) {
+              const ry = 92 + i * 35;
+              const isCur = wifiState === 'connected' && connectedSsid === scanList[i].ssid;
+              rrect(ctx, 212, ry, 250, 31, 6, isCur ? '#063322' : '#182438', isCur ? '#00e676' : '#263854');
+              drawWifiBars(ctx, 220, ry + 9, scanList[i].rssi, isCur ? '#00e676' : '#00e5ff');
+              ctx.fillStyle = isCur ? '#00e676' : '#ffffff'; ctx.font = 'bold 11px monospace';
+              ctx.fillText(scanList[i].ssid.slice(0, 20), 242, ry + 19);
+              ctx.textAlign = 'right'; ctx.font = 'bold 10px monospace';
+              ctx.fillStyle = isCur ? '#00e676' : (scanList[i].secure ? '#ffab00' : '#00e676');
+              ctx.fillText(isCur ? 'DA VAO' : (scanList[i].secure ? '[MK]' : '[MO]'), 454, ry + 19);
+              ctx.textAlign = 'left';
+            }
+          }
+        } else {
+          rrect(ctx, 10, 66, 460, 204, 10, '#101a28', '#24344d');
+          ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 11px monospace';
+          ctx.fillText('THONG SO PHAN CUNG GPS NEO-6MV2 (5Hz)', 22, 86);
+          ctx.fillStyle = '#94a3b8'; ctx.font = '10.5px monospace';
+          ctx.fillText('Cong UART: RX=IO44, TX=IO43 (9600bd)', 22, 108);
+          ctx.fillStyle = '#00e676';
+          ctx.fillText(`Ve tinh: ${satellites} SAT | HDOP: ${hdop.toFixed(1)}`, 22, 130);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillText('Vi do : 10.776889', 22, 154);
+          ctx.fillText('Kinh do: 106.700806', 22, 174);
+
+          ctx.strokeStyle = '#24344d';
+          ctx.beginPath(); ctx.moveTo(255, 76); ctx.lineTo(255, 258); ctx.stroke();
+          ctx.fillStyle = '#ffab00'; ctx.font = 'bold 10.5px monospace';
+          ctx.fillText('SO DO 4 DAY GIAC [UART]:', 270, 86);
+          ctx.fillStyle = '#f87171'; ctx.fillText('Day Do (5V)     -> VCC GPS', 270, 112);
+          ctx.fillStyle = '#cbd5e1'; ctx.fillText('Day Den (GND)   -> GND GPS', 270, 134);
+          ctx.fillStyle = '#4ade80'; ctx.fillText('Day Xanh (RX44) -> TX GPS', 270, 156);
+          ctx.fillStyle = '#facc15'; ctx.fillText('Day Vang (TX43) -> RX GPS', 270, 178);
+        }
+      }
+
+      ctx.fillStyle = '#0d1522';
+      ctx.fillRect(0, 278, 480, 42);
+      ctx.strokeStyle = '#24344d';
+      ctx.beginPath(); ctx.moveTo(0, 278); ctx.lineTo(480, 278); ctx.stroke();
+
+      const tabs = ['TOC DO', 'VONG DUA', 'BAN DO', 'WIFI / GPS'];
+      for (let i = 0; i < 4; i++) {
+        const bx = 6 + i * 118;
+        const sel = currentTab === i;
+        rrect(ctx, bx, 283, 112, 32, 7, sel ? '#00e5ff' : '#101a28', sel ? null : '#24344d');
+        ctx.fillStyle = sel ? '#041018' : '#e2e8f0';
+        ctx.font = 'bold 11.5px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(tabs[i], bx + 56, 303);
+      }
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+
+    function renderWebView() {
+      document.getElementById('webUrlTxt').textContent = wifiState === 'connected' ? `🏁 http://${wifiIp}` : '🏁 http://192.168.4.1 (AP)';
+      document.getElementById('webSpd').textContent = speedKmh.toFixed(1);
+      document.getElementById('webMax').textContent = maxSpeedKmh.toFixed(1);
+      document.getElementById('webLapClock').textContent = fmtLap(getCurrentLapMs());
+      document.getElementById('webMode').textContent = autoGateMode ? 'TỰ ĐỘNG VẠCH GPS' : 'CHẾ ĐỘ BẤM TAY';
+      document.getElementById('webStartBtn').textContent = timerRunning ? 'CHỐT VÒNG' : 'BẮT ĐẦU';
+      const lat = 10.776889 - carPos.y / 111320;
+      const lon = 106.700806 + carPos.x / 109000;
+      document.getElementById('webCoord').textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+
+      document.getElementById('webBest').textContent = (bestLapIdx >= 0 && laps[bestLapIdx])
+        ? `BEST V${bestLapIdx + 1}: ${fmtLap(laps[bestLapIdx].ms)}`
+        : 'BEST: --:--.--';
+
+      const listEl = document.getElementById('webLapList');
+      if (laps.length === 0) {
+        listEl.innerHTML = '<div style="color:var(--muted);text-align:center">Đang chạy vòng 1...</div>';
+      } else {
+        listEl.innerHTML = laps.slice(-4).reverse().map((l, idx) => {
+          const ri = laps.length - 1 - idx;
+          const isB = ri === bestLapIdx;
+          return `<div style="display:flex;justify-content:space-between;padding:2px 0;${isB ? 'color:var(--green);font-weight:800' : ''}"><span>Vòng ${ri + 1}${isB ? ' ★' : ''}</span><span>${fmtLap(l.ms)}</span></div>`;
+        }).join('');
+      }
+
+      drawStreetMapViewport(wctx, 0, 0, 420, 290, 0.85, mapStyle, wifiState === 'connected');
+    }
+
+    let lastTick = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.1, (now - lastTick) / 1000);
+      lastTick = now;
+
+      if (scanInProgress && now >= scanDoneAt) scanInProgress = false;
+      if (wifiState === 'connecting' && now >= connectDoneAt) {
+        wifiState = 'connected';
+        apActive = false;
+      }
+
+      if (autoDrive) {
+        const prevPos = { x: carPos.x, y: carPos.y };
+        trackPhase = (trackPhase + dt * 0.075) % 1.0;
+        const next = trackPosMeters(trackPhase);
+        speedKmh = speedKmh * 0.85 + next.targetSpd * 0.15;
+        if (speedKmh > maxSpeedKmh) maxSpeedKmh = speedKmh;
+        document.getElementById('spdRange').value = Math.round(speedKmh);
+
+        const dx = next.x - prevPos.x;
+        const dy = next.y - prevPos.y;
+        const stepM = Math.hypot(dx, dy) * 1.45;
+        if (stepM > 0.05) {
+          courseDeg = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+          totalDistM += stepM;
+          if (timerRunning) curLapDistM += stepM;
+        }
+        carPos = next;
+      } else if (speedKmh > 1.2) {
+        const stepM = (speedKmh / 3.6) * dt;
+        trackPhase = (trackPhase + (stepM / 680)) % 1.0;
+        const next = trackPosMeters(trackPhase);
+        courseDeg = (Math.atan2(next.y - carPos.y, next.x - carPos.x) * 180 / Math.PI + 90 + 360) % 360;
+        totalDistM += stepM;
+        if (timerRunning) curLapDistM += stepM;
+        carPos = next;
+      }
+
+      if (trail.length === 0 || Math.hypot(carPos.x - trail[trail.length - 1].x, carPos.y - trail[trail.length - 1].y) > 4.5) {
+        trail.push({ x: carPos.x, y: carPos.y });
+        if (trail.length > 220) trail.shift();
+      }
+
+      if (timerRunning && autoGateMode && gateSet) {
+        const dGate = Math.hypot(carPos.x - gatePos.x, carPos.y - gatePos.y);
+        if (!gateArmed) {
+          if (dGate > 35) gateArmed = true;
+        } else if (dGate <= 18 && getCurrentLapMs() > 3500) {
+          recordLap();
+        }
+      }
+
+      if (viewMode === 'lcd') renderLcd();
+      else renderWebView();
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
