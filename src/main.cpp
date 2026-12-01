@@ -1336,7 +1336,7 @@ void setup() {
         cfgPass = DEFAULT_WIFI_PASS;
     }
 
-    // 1. Khoi tao man hinh QSPI ST77922 + Cam ung dien dung
+    // 1. Khoi tao man hinh QSPI ST77922 + Cam ung dien dung (GPIO 48 da mo khoa trong lcd.begin)
     lcd.flipped = savedFlip;
     lcd.begin();
     touch.flipped = savedFlip;

@@ -3,11 +3,10 @@
 #include <Wire.h>
 
 // ============================================================================
-// Driver cam ung dien dung tren bo ESP32-S3 3.5" Bang Den (ES3C35P)
-// Tu dong nhan dien ca 2 loai chip cam ung tren cac lo hang ES3C35P:
-//   1. Sitronix ST77922/ST7123 TDDI (I2C 0x55, thanh ghi 16-bit 0x0014) - Chuan ES3C35P
-//   2. FocalTech FT6336U/FT5x06   (I2C 0x38, thanh ghi 8-bit 0x02)      - Du phong
-// Chan ket noi noi bo: SDA=38, SCL=39, RST=48, INT=47
+// Driver cam ung dien dung ST77922 TDDI (I2C 0x55) CHUAN LCDWIKI ES3C35P
+// - Reset GPIO 48 duoc pulse 1 lan duy nhat TRUOC khi khoi tao man hinh LCD
+// - Doc thanh ghi 16-bit 0x0010 (bit 3 = co toa do moi) va doc toan bo khoi
+//   maxTouches * 8 bytes tai 0x0014 de bo dem chip luon lam moi moi lan cham!
 // ============================================================================
 
 #define PIN_TP_SDA  38
@@ -17,7 +16,7 @@
 
 class TouchES3C35P {
 public:
-    enum ChipType { CHIP_NONE = 0, CHIP_ST7123_0x55, CHIP_FT6336_0x38 };
+    enum ChipType { CHIP_NONE = 0, CHIP_ST77922_0x55, CHIP_FT6336_0x38 };
 
     ChipType chip = CHIP_NONE;
     bool     flipped = false;
@@ -29,85 +28,89 @@ public:
     int      rawY = 0;
 
 private:
-    bool     _prevDown = false;
-    uint32_t _lastTapMs = 0;
+    bool     _prevDown   = false;
+    uint32_t _lastTapMs  = 0;
+    uint32_t _lastPollMs = 0;
+    uint8_t  _maxTouches = 5;
 
-    bool probeAddr(uint8_t addr) {
-        Wire.beginTransmission(addr);
-        return (Wire.endTransmission() == 0);
+    bool readReg16(uint16_t reg, uint8_t* buf, size_t len) {
+        Wire.beginTransmission(0x55);
+        Wire.write((uint8_t)(reg >> 8));
+        Wire.write((uint8_t)(reg & 0xFF));
+        if (Wire.endTransmission(false) != 0) return false;
+        if (Wire.requestFrom((uint8_t)0x55, (uint8_t)len) < (int)len) return false;
+        for (size_t i = 0; i < len; i++) buf[i] = (uint8_t)Wire.read();
+        return true;
     }
 
-    bool readST7123(uint16_t& tx, uint16_t& ty) {
-        // Thanh ghi 16-bit big-endian 0x0014: 7 byte bao cao diem cham 0
-        Wire.beginTransmission(0x55);
-        Wire.write((uint8_t)0x00);
-        Wire.write((uint8_t)0x14);
-        if (Wire.endTransmission(false) != 0) return false;
+    bool readST77922(uint16_t& tx, uint16_t& ty) {
+        uint8_t info = 0;
+        if (!readReg16(0x0010, &info, 1)) return false;
+        if (!(info & 0x08)) return false; // Bit 3 = co bao cao toa do
 
-        if (Wire.requestFrom((uint8_t)0x55, (uint8_t)7) < 4) return false;
-        uint8_t b[7];
-        for (int i = 0; i < 7 && Wire.available(); i++) b[i] = Wire.read();
+        // BAT BUOC doc tron goi (maxTouches * 8 bytes) tai 0x0014 de chip giai phong bo dem!
+        uint8_t mt = _maxTouches;
+        if (mt == 0 || mt > 10) mt = 5;
+        uint8_t r[80];
+        if (!readReg16(0x0014, r, (size_t)mt * 8)) return false;
 
-        bool valid = (b[0] & 0x80) != 0;
-        if (!valid) return false;
-
-        tx = ((uint16_t)(b[0] & 0x3F) << 8) | b[1];
-        ty = ((uint16_t)(b[2] & 0x3F) << 8) | b[3];
-        if (tx >= 320 || ty >= 480) return false;
-        return true;
+        for (uint8_t i = 0; i < mt; i++) {
+            int p = i * 8;
+            if (r[p] & 0x80) {
+                tx = (uint16_t)(((r[p] & 0x3F) << 8) | r[p + 1]);
+                ty = (uint16_t)((r[p + 2] << 8) | r[p + 3]);
+                if (tx < 320 && ty < 480) return true;
+            }
+        }
+        return false;
     }
 
     bool readFT6336(uint16_t& tx, uint16_t& ty) {
         Wire.beginTransmission(0x38);
         Wire.write((uint8_t)0x02);
         if (Wire.endTransmission(false) != 0) return false;
-
         if (Wire.requestFrom((uint8_t)0x38, (uint8_t)5) < 5) return false;
         uint8_t td = Wire.read() & 0x0F;
-        uint8_t xh = Wire.read();
-        uint8_t xl = Wire.read();
-        uint8_t yh = Wire.read();
-        uint8_t yl = Wire.read();
-
+        uint8_t xh = Wire.read(), xl = Wire.read(), yh = Wire.read(), yl = Wire.read();
         if (td == 0 || td > 2) return false;
         tx = ((uint16_t)(xh & 0x0F) << 8) | xl;
         ty = ((uint16_t)(yh & 0x0F) << 8) | yl;
-        if (tx >= 320 || ty >= 480) return false;
-        return true;
+        return (tx < 320 && ty < 480);
     }
 
 public:
-    bool begin() {
-        pinMode(PIN_TP_INT, INPUT_PULLUP);
+    // Goi 1 lan TRUOC lcd.begin() theo dung thiet ke TDDI ST77922 tren ES3C35P
+    static void preInitResetPin() {
         pinMode(PIN_TP_RST, OUTPUT);
-        // Giai phong chan Reset cam ung GPIO 48 khi cold-boot
         digitalWrite(PIN_TP_RST, LOW);
         delay(20);
         digitalWrite(PIN_TP_RST, HIGH);
-        delay(180);
+        delay(200);
+    }
 
-        Wire.begin(PIN_TP_SDA, PIN_TP_SCL, 400000U);
+    bool begin() {
+        pinMode(PIN_TP_INT, INPUT_PULLUP);
+        Wire.begin(PIN_TP_SDA, PIN_TP_SCL);
+        Wire.setClock(400000U);
         delay(20);
 
-        if (probeAddr(0x55)) {
-            chip = CHIP_ST7123_0x55;
-            Serial.println("[TOUCH] Da nhan dien ST77922/ST7123 tai I2C 0x55");
-            return true;
-        }
-        if (probeAddr(0x38)) {
-            chip = CHIP_FT6336_0x38;
-            Serial.println("[TOUCH] Da nhan dien FT6336 tai I2C 0x38");
+        uint8_t ver = 0, xyInfo[5] = {0};
+        if (readReg16(0x0000, &ver, 1) && readReg16(0x0005, xyInfo, 5)) {
+            chip = CHIP_ST77922_0x55;
+            _maxTouches = xyInfo[4];
+            if (_maxTouches == 0 || _maxTouches > 10) _maxTouches = 5;
+            Serial.printf("[TOUCH] ST77922 Touch OK (0x55) fw=%u maxT=%u\n", ver, _maxTouches);
             return true;
         }
 
-        // Thu giu HIGH khong pulse trong truong hop TDDI dung chung reset voi LCD
-        delay(100);
-        if (probeAddr(0x55)) {
-            chip = CHIP_ST7123_0x55;
-            Serial.println("[TOUCH] Da nhan dien ST77922/ST7123 (lan 2) tai 0x55");
+        Wire.beginTransmission(0x38);
+        if (Wire.endTransmission() == 0) {
+            chip = CHIP_FT6336_0x38;
+            Serial.println("[TOUCH] FT6336 OK (0x38)");
             return true;
         }
-        Serial.println("[TOUCH] Canh bao: Khong thay IC cam ung tren I2C 38/39!");
+
+        Serial.println("[TOUCH] Khong tim thay IC cam ung!");
         return false;
     }
 
@@ -115,15 +118,20 @@ public:
         justPressed = false;
         if (chip == CHIP_NONE) return;
 
+        uint32_t now = millis();
+        if (digitalRead(PIN_TP_INT) != LOW && (now - _lastPollMs < 16)) {
+            return;
+        }
+        _lastPollMs = now;
+
         uint16_t tx = 0, ty = 0;
         bool active = false;
-        if (chip == CHIP_ST7123_0x55) active = readST7123(tx, ty);
+        if (chip == CHIP_ST77922_0x55) active = readST77922(tx, ty);
         else if (chip == CHIP_FT6336_0x38) active = readFT6336(tx, ty);
 
         if (active) {
             rawX = tx;
             rawY = ty;
-            // Anh xa sang toa do Landscape 480x320 dong bo 100% voi ST77922_GFX::flush()
             if (!flipped) {
                 x = (int)ty;
                 y = 319 - (int)tx;
@@ -134,8 +142,7 @@ public:
             x = constrain(x, 0, 479);
             y = constrain(y, 0, 319);
 
-            uint32_t now = millis();
-            if (!_prevDown && (now - _lastTapMs > 110)) {
+            if (!_prevDown && (now - _lastTapMs > 120)) {
                 justPressed = true;
                 _lastTapMs = now;
             }
